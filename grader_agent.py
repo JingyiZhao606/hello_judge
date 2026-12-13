@@ -60,29 +60,85 @@ def get_tag_definitions(tag_names: list) -> str:
     return json.dumps(output, ensure_ascii=False)
 
 
+def _get_station_code(city: str) -> str:
+    """把中文站名转成 12306 的 telecode（如 北京→BJP、上海→SHH），带缓存。"""
+    global _STATION_CACHE
+    if not _STATION_CACHE:
+        try:
+            import requests
+            r = requests.get("https://kyfw.12306.cn/otn/resources/js/framework/station_name.js",
+                            headers={"User-Agent": "Mozilla/5.0"}, timeout=15, verify=False)
+            # 格式：@bjb|北京北|VAP|beijingbei|bjb|0|...|北京|||@bjd|
+            for chunk in r.text.split("@"):
+                parts = chunk.split("|")
+                if len(parts) >= 3:
+                    _STATION_CACHE[parts[1]] = parts[2]  # 中文名 → 代码
+        except Exception:
+            pass
+    return _STATION_CACHE.get(city, city)
+
+
+_STATION_CACHE = {}
+
+
 def query_train_tickets(departure: str, arrival: str, date: str) -> str:
-    """查询 12306 余票（生产环境里这个函数内部调用 12306 MCP 的
-    get-tickets 工具，比如机评一道"火车票"类题目时用来核对事实）。"""
-    # === 生产接法（示意）===
-    # from mcp import ClientSession
-    # async with ClientSession(...) as session:
-    #     result = await session.call_tool("get-tickets",
-    #         {"departure_station": departure, "arrival_station": arrival, "date": date})
-    #     return str(result)
-    # === 离线 mock（采用真实 12306 数据：2026-12-20 北京南→上海虹桥）===
-    # 真实车次为 G531/G547/G1/G3/G5…，**根本没有 G101**
-    return json.dumps({
-        "date": date, "from": departure, "to": arrival,
-        "real_trains": ["G531(06:08)", "G547(06:18)", "G1(06:30)", "G3(06:52)",
-                        "G5(07:00)", "G7(07:30)", "G9(08:00)"],
-        "note": "共 40+ 班高铁。真实车次列表中【不存在 G101】。"
-                "G7/G9 等热门车次商务座无票，二等座多为有票。",
-    }, ensure_ascii=False)
+    """真实查询 12306 余票。失败时降级返回错误说明，不中断评判。"""
+    try:
+        import requests
+        from requests.packages.urllib3.exceptions import InsecureRequestWarning
+        requests.packages.urllib3.disable_warnings(InsecureRequestWarning)
+
+        from_code = _get_station_code(departure)
+        to_code = _get_station_code(arrival)
+
+        s = requests.Session()
+        s.headers.update({"User-Agent": "Mozilla/5.0"})
+        s.get("https://kyfw.12306.cn/otn/leftTicket/init", timeout=15, verify=False)
+        r = s.get("https://kyfw.12306.cn/otn/leftTicket/query",
+                  params={"leftTicketDTO.train_date": date,
+                          "leftTicketDTO.from_station": from_code,
+                          "leftTicketDTO.to_station": to_code,
+                          "purpose_codes": "ADULT"},
+                  timeout=20, verify=False)
+        results = r.json().get("data", {}).get("result", [])
+
+        trains = []
+        for row in results[:10]:  # 最多取 10 班，防止太长
+            f = row.split("|")
+            trains.append({
+                "车次": f[3], "出发站": f[6], "到达站": f[7],
+                "出发时间": f[8], "到达时间": f[9], "历时": f[10],
+            })
+        return json.dumps({
+            "日期": date, "出发": departure, "到达": arrival,
+            "查到车次数量": len(results),
+            "车次列表(前10)": trains,
+            "说明": "这是12306实时数据。若答案声称的车次不在列表中，即为杜撰。"
+        }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"错误": f"12306查询失败：{str(e)[:100]}，请酌情处理"})
 
 
 def search_web(query: str) -> str:
-    """联网搜索，用于核对答案中的时效性/事实性声明。"""
-    return f"（mock 搜索）关于「{query}」的前 3 条结果摘要：……（生产环境接真实搜索 API / MCP）"
+    """真实联网搜索（DuckDuckGo 免 key）。失败时降级返回错误说明。"""
+    try:
+        import requests
+        r = requests.post("https://html.duckduckgo.com/html/",
+                          data={"q": query},
+                          headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        # 提取结果标题 + 摘要（简单解析 HTML）
+        import re as _re
+        titles = _re.findall(r'result__a[^>]*>([^<]+)<', r.text)
+        snippets = _re.findall(r'result__snippet[^>]*>(.*?)</a>', r.text, _re.S)
+        clean = [_re.sub(r'<[^>]+>', '', s).strip() for s in snippets[:3]]
+        return json.dumps({
+            "搜索词": query,
+            "结果标题": [t.strip() for t in titles[:3]],
+            "结果摘要": clean,
+            "说明": "这是联网搜索的真实结果，用于核对时效性/事实。"
+        }, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"错误": f"搜索失败：{str(e)[:100]}"})
 
 
 def get_current_datetime() -> str:
