@@ -18,3 +18,4 @@ venv/
 
 # 测试/临时输出
 *.log
+test_online.py,test_real_api.py,test_real_func.py
