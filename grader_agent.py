@@ -155,12 +155,49 @@ def get_current_datetime() -> str:
     }, ensure_ascii=False)
 
 
+# ============================================================
+# 安全计算器（用 ast 解析，不用 eval，防注入）
+# ============================================================
+import ast as _ast
+import operator as _operator
+
+_ARITH_OPS = {
+    _ast.Add: _operator.add, _ast.Sub: _operator.sub, _ast.Mult: _operator.mul,
+    _ast.Div: _operator.truediv, _ast.Pow: _operator.pow, _ast.Mod: _operator.mod,
+    _ast.USub: _operator.neg, _ast.UAdd: _operator.pos,
+}
+
+
+def _safe_eval(node):
+    if isinstance(node, _ast.Constant):  # 数字
+        if isinstance(node.value, (int, float)):
+            return node.value
+        raise ValueError("仅支持数字")
+    if isinstance(node, _ast.BinOp):       # 二元运算
+        return _ARITH_OPS[type(node.op)](_safe_eval(node.left), _safe_eval(node.right))
+    if isinstance(node, _ast.UnaryOp):   # 正负号
+        return _ARITH_OPS[type(node.op)](_safe_eval(node.operand))
+    raise ValueError("仅支持算术表达式")
+
+
+def calculate(expression: str) -> str:
+    """安全计算算术表达式（如 '37.5*(1-0.15)+200'）。
+    仅支持 + - * / % ** 和括号，遇到答案声称的计算结果时调用核对。"""
+    try:
+        node = _ast.parse(expression, mode="eval").body
+        result = _safe_eval(node)
+        return json.dumps({"表达式": expression, "结果": result}, ensure_ascii=False)
+    except Exception as e:
+        return json.dumps({"错误": f"无法计算「{expression}」：{str(e)[:80]}"})
+
+
 # 工具注册表：名字 → 函数
 TOOL_REGISTRY = {
     "get_tag_definitions": get_tag_definitions,
     "query_train_tickets": query_train_tickets,
     "search_web": search_web,
     "get_current_datetime": get_current_datetime,
+    "calculate": calculate,
 }
 
 # 给 DeepSeek 看的工具 schema（OpenAI function calling 格式）
@@ -216,6 +253,20 @@ TOOLS_SCHEMA = [
             "name": "get_current_datetime",
             "description": "获取当前真实日期和时间（含星期）。当待评答案中出现「今天/现在/实时/今日」等时间表述，或答案声称的日期可能过时/错误时调用，用于核对时效性。无需参数。",
             "parameters": {"type": "object", "properties": {}, "required": []},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "calculate",
+            "description": "安全计算算术表达式。当待评答案中声称了计算结果（如'总价375元'、'增长率15%'）时，调用此工具核对是否算错。支持 + - * / % ** 与括号。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "expression": {"type": "string", "description": "算术表达式，如 37.5*(1-0.15)+200 或 12*8"}
+                },
+                "required": ["expression"],
+            },
         },
     },
 ]
