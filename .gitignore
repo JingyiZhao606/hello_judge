@@ -1,0 +1,20 @@
+# 密钥（绝不能上传到 GitHub）
+.env
+.env.local
+
+# Python 缓存
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# 虚拟环境
+.venv/
+venv/
+
+# 系统/编辑器
+.DS_Store
+.idea/
+.vscode/
+
+# 测试/临时输出
+*.log

@@ -1,0 +1,12 @@
+# Render 部署配置：机评 Agent
+# https://render.com/docs/blueprint-spec
+services:
+  - type: web
+    name: grader-agent
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn web_app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: DEEPSEEK_API_KEY
+        sync: false        # ← 在 Render 后台手动填你的 key，不要写进代码

@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>机评 Agent</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f5f6fa; color: #2d3436; padding: 24px; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .sub { color: #888; font-size: 13px; margin-bottom: 20px; }
+  .card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.06); margin-bottom: 16px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
+  textarea { width: 100%; min-height: 90px; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; resize: vertical; }
+  button { margin-top: 16px; background: #6c5ce7; color: #fff; border: none; padding: 10px 24px; border-radius: 6px; font-size: 15px; cursor: pointer; }
+  button:disabled { background: #b2bec3; cursor: not-allowed; }
+  .result { display: none; }
+  .verdict { display: inline-block; padding: 6px 16px; border-radius: 20px; font-weight: 600; color: #fff; }
+  .pass { background: #00b894; } .fail { background: #d63031; }
+  .total { font-size: 28px; font-weight: 700; margin-left: 12px; }
+  .opinion { margin: 12px 0; color: #555; font-size: 14px; line-height: 1.6; }
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+  th, td { border: 1px solid #eee; padding: 8px 10px; text-align: left; }
+  th { background: #f8f9fa; }
+  .v0 { color: #d63031; font-weight: 700; } .v1 { color: #e17055; font-weight: 600; }
+  .v2 { color: #fdcb6e; } .v3 { color: #00b894; font-weight: 600; }
+  .known { color: #b2bec3; }
+  .loading { color: #6c5ce7; font-size: 14px; }
+</style>
+</head>
+<body>
+  <h1>机评 Agent</h1>
+  <div class="sub">基于 DeepSeek + rub 标签体系 · 逐条质量打分</div>
+
+  <div class="card">
+    <label>题目 / 用户原始需求</label>
+    <textarea id="question" placeholder="例如：帮我查一下 2026-12-20 北京到上海的高铁余票情况"></textarea>
+    <label>待评答案</label>
+    <textarea id="answer" placeholder="例如：2026年12月20日北京到上海的高铁很方便，G101次列车每天都有，二等座余票很充足的，你直接去车站买就行"></textarea>
+    <button id="btn" onclick="grade()">开始评判</button>
+    <span id="loading" class="loading" style="display:none">🧠 DeepSeek 评判中，约 10~30 秒…</span>
+  </div>
+
+  <div class="card result" id="result">
+    <span class="verdict" id="verdict"></span>
+    <span class="total" id="total"></span>
+    <button id="exportBtn" style="background:#00b894;margin-left:16px" onclick="exportCSV()">导出 Excel</button>
+    <div class="opinion" id="opinion"></div>
+    <table>
+      <thead><tr><th>评分项</th><th>分值</th><th>备注</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table>
+  </div>
+
+<script>
+async function grade() {
+  const q = document.getElementById('question').value.trim();
+  const a = document.getElementById('answer').value.trim();
+  if (!q || !a) { alert('请填写题目和待评答案'); return; }
+  document.getElementById('btn').disabled = true;
+  document.getElementById('loading').style.display = 'inline';
+  document.getElementById('result').style.display = 'none';
+
+  const resp = await fetch('/grade', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({question: q, answer: a})
+  });
+  const data = await resp.json();
+  document.getElementById('btn').disabled = false;
+  document.getElementById('loading').style.display = 'none';
+
+  if (data.错误) { alert('出错：' + data.错误); return; }
+  render(data);
+}
+
+let currentData = null;  // 保存最近一次评判结果，供导出用
+
+function render(d) {
+  currentData = d;
+  document.getElementById('result').style.display = 'block';
+  const v = document.getElementById('verdict');
+  v.textContent = d.总体判定 === 'pass' ? '通过' : '不通过';
+  v.className = 'verdict ' + (d.总体判定 === 'pass' ? 'pass' : 'fail');
+  document.getElementById('total').textContent = d.总分 + ' 分（得分率 ' + (d.得分率 ?? '') + '%）';
+  document.getElementById('opinion').textContent = '总体意见：' + (d.总体意见 || '');
+
+  const tb = document.getElementById('rows');
+  tb.innerHTML = '';
+  (d.评分项 || []).forEach(it => {
+    const tr = document.createElement('tr');
+    const cls = it.分值 === 'known' ? 'known' : 'v' + it.分值;
+    tr.innerHTML = `<td>${it.名称}</td><td class="${cls}">${it.分值}</td><td>${it.备注 || ''}</td>`;
+    tb.appendChild(tr);
+  });
+}
+
+function exportCSV() {
+  if (!currentData) { alert('还没有评判结果可导出'); return; }
+  const d = currentData;
+  // BOM 让 Excel 正确识别中文编码
+  let csv = '﻿评分项,分值,备注\n';
+  (d.评分项 || []).forEach(it => {
+    const row = [it.名称, it.分值, (it.备注 || '').replace(/,/g, '，')];
+    csv += row.join(',') + '\n';
+  });
+  csv += '\n总体判定,' + (d.总体判定 === 'pass' ? '通过' : '不通过') + '\n';
+  csv += '总分,' + d.总分 + '\n';
+  csv += '得分率,' + (d.得分率 ?? '') + '%\n';
+  csv += '总体意见,' + (d.总体意见 || '') + '\n';
+
+  const blob = new Blob([csv], {type: 'text/csv;charset=utf-8'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '机评结果_' + new Date().toISOString().slice(0, 10) + '.csv';
+  a.click();
+}
+</script>
+</body>
+</html>
