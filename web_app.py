@@ -30,6 +30,7 @@ def grade(req: GradeRequest):
 
 
 @app.get("/")
+@app.head("/")
 def index():
     return FileResponse(os.path.join(os.path.dirname(__file__), "web", "index.html"))
 
