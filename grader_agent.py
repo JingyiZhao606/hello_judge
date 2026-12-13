@@ -333,17 +333,24 @@ PHASE2_PROMPT_EXTRA = """
 
 
 def grade_two_phase(user_task: str) -> dict:
-    """两阶段评判：粗判取定义 → 精判定稿。没配 key 时用 mock 演示。"""
+    """两阶段评判：粗判取定义 → 精判定稿。没配 key 时用 mock 演示。
+    同时收集「评判链路」trace，让结果可追溯：模型说了什么、调了哪个工具、工具返回了什么。"""
+    trace = []  # 评判链路：每一步的文字记录
+
     # ---- 没配 key：直接演示最终输出 ----
     if not os.getenv("DEEPSEEK_API_KEY"):
         print("   ⚠️ 未配置 DEEPSEEK_API_KEY，用两阶段 mock 演示")
-        # 模拟：粗判拿不准 3 个标签 → 程序批量取定义 → 定稿
         candidates = ["主需真实性-模型幻觉", "时效性", "计算错误"]
         print(f"   ① 粗判：拿不准的标签 = {candidates}")
         defs = get_tag_definitions(candidates)
         print(f"   ② 程序批量取定义：{defs[:80]}……")
         print("   ③ 模型拿到定义后定稿")
-        return compute_total(MOCK_RESULT)
+        trace.append({"步骤": "①粗判（mock）", "内容": f"拿不准标签：{candidates}"})
+        trace.append({"步骤": "②程序批量取定义（mock）", "内容": defs[:300]})
+        trace.append({"步骤": "③定稿（mock）", "内容": "已输出最终评分"})
+        result = compute_total(MOCK_RESULT)
+        result["评判链路"] = trace
+        return result
 
     # ---- 阶段一：粗判（不挂工具，避免模型自由探索）----
     print("🔁 阶段一【粗判】：让模型列出拿不准的标签……")
@@ -351,16 +358,18 @@ def grade_two_phase(user_task: str) -> dict:
         {"role": "system", "content": load_system_prompt() + PHASE1_PROMPT_EXTRA},
         {"role": "user", "content": user_task},
     ]
-    msg1 = call_deepseek(msgs1, use_tools=False)   # 粗判不挂工具，防止它边查边走
+    msg1 = call_deepseek(msgs1, use_tools=False)
     candidates = []
     try:
         candidates = json.loads(msg1.content).get("候选标签", [])
     except Exception:
         pass
     print(f"   拿不准的标签：{candidates}")
+    trace.append({"步骤": "①粗判", "模型输出": (msg1.content or "")[:600], "候选标签": candidates})
 
     # ---- 程序批量取定义（确定性注入）----
     defs_text = get_tag_definitions(candidates) if candidates else "（无需要查询的标签）"
+    trace.append({"步骤": "②程序批量取定义", "结果": defs_text[:600]})
 
     # ---- 阶段二：精判定稿（挂上工具，万一还想核对事实）----
     print("🔁 阶段二【定稿】：注入定义，让模型输出完整评分……")
@@ -383,12 +392,22 @@ def grade_two_phase(user_task: str) -> dict:
             print(f"   🧠 核对事实：{name}({args})")
             result = TOOL_REGISTRY.get(name, lambda **k: "未知工具")(**args)
             msgs2.append({"role": "tool", "tool_call_id": call.id, "content": str(result)})
+            trace.append({
+                "步骤": "③工具调用",
+                "工具": name,
+                "参数": args,
+                "返回": str(result)[:600],
+            })
         msg2 = call_deepseek(msgs2, use_tools=True)
 
     try:
-        return compute_total(json.loads(extract_json(msg2.content)))
+        result = compute_total(json.loads(extract_json(msg2.content)))
     except (json.JSONDecodeError, ValueError):
-        return {"原始输出": msg2.content, "解析失败": "模型没按 JSON 格式输出"}
+        result = {"原始输出": msg2.content, "解析失败": "模型没按 JSON 格式输出"}
+
+    trace.append({"步骤": "④最终输出", "模型输出": (msg2.content or "")[:800]})
+    result["评判链路"] = trace
+    return result
 
 
 # ============================================================

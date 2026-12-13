@@ -61,6 +61,8 @@
       <thead><tr><th>评分项</th><th>分值</th><th>备注</th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
+    <label style="margin-top:16px">🔗 评判链路（模型说了什么 · 调了哪个工具 · 工具返回了什么）</label>
+    <div id="traceBox" style="background:#f8f9fa;border-radius:6px;padding:10px;font-size:12px;line-height:1.7;white-space:pre-wrap;color:#555"></div>
   </div>
 
   <!-- ========== 批量处理 ========== -->
@@ -68,9 +70,8 @@
     <h2>📦 批量处理（导入 Excel → 逐题机评 → 导出 Excel）</h2>
     <div class="tip">
       <b>Excel 格式要求</b>（第一行是表头，从第二行开始是数据）：<br>
-      <code>A 列 = 题目 / 用户原始需求</code>　<code>B 列 = 待评答案</code><br>
-      示例：<code>A: "帮我查北京到上海的高铁"　B: "G101次列车每天都有..."</code><br>
-      ⚠️ 每题约 10~40 秒，请耐心等待；中途可随时关闭页面。
+      A 列填「题目 / 用户原始需求」，B 列填「待评答案」。<br>
+      每题约 10~40 秒，请耐心等待；中途可随时关闭页面。
     </div>
     <label>1. 选择要评判的 Excel 文件（.xlsx / .csv）</label>
     <label class="filelabel" for="excelFile">📂 选择文件</label>
@@ -110,6 +111,20 @@ async function grade() {
 
 let currentData = null;
 
+function formatTrace(trace) {
+  if (!Array.isArray(trace) || !trace.length) return '（本次未记录链路）';
+  return trace.map((t, i) => {
+    let lines = [`【${i + 1}. ${t.步骤 || ''}】`];
+    if (t.候选标签) lines.push('候选标签：' + t.候选标签.join(', '));
+    if (t.模型输出) lines.push('模型输出：' + t.模型输出);
+    if (t.结果) lines.push('取定义结果：' + t.结果);
+    if (t.工具) lines.push(`调用工具 ${t.工具}(${JSON.stringify(t.参数 || {}, null, 0)})`);
+    if (t.返回) lines.push('工具返回：' + t.返回);
+    if (t.内容) lines.push(t.内容);
+    return lines.join('\n');
+  }).join('\n\n');
+}
+
 function render(d) {
   currentData = d;
   document.getElementById('result').style.display = 'block';
@@ -127,9 +142,11 @@ function render(d) {
     tr.innerHTML = `<td>${it.名称}</td><td class="${cls}">${it.分值}</td><td>${it.备注 || ''}</td>`;
     tb.appendChild(tr);
   });
+
+  document.getElementById('traceBox').textContent = formatTrace(d['评判链路']);
 }
 
-/* 复制结果：密密麻麻一团纯文本 */
+/* 复制结果：密密麻麻一团纯文本（含评判链路） */
 function copyResult() {
   if (!currentData) { alert('还没有评判结果'); return; }
   const d = currentData;
@@ -139,6 +156,7 @@ function copyResult() {
   (d.评分项 || []).forEach(it => {
     txt += `[${it.名称}：${it.分值}] ${it.备注 || ''}\n`;
   });
+  txt += `\n评判链路：\n${formatTrace(d['评判链路'])}\n`;
   navigator.clipboard.writeText(txt).then(() => alert('已复制到剪贴板')).catch(() => {
     // 兜底：用 textarea
     const ta = document.createElement('textarea');
@@ -222,7 +240,7 @@ async function startBatch(){
 function exportBatch(){
   if(!batchResults.length){ alert('还没有结果可导出'); return; }
   // 按题目行 + 结果行组织，用 SheetJS 生成 xlsx
-  const aoa = [['题目', '待评答案', '总体判定', '总分', '得分率(%)', '总体意见', '评分明细']];
+  const aoa = [['题目', '待评答案', '总体判定', '总分', '得分率(%)', '总体意见', '评分明细', '评判链路']];
   batchResults.forEach(br => {
     const r = br.result || {};
     const items = (r.评分项 || []).map(it => `${it.名称}:${it.分值}(${it.备注||''})`).join('; ');
@@ -233,12 +251,13 @@ function exportBatch(){
       r.总分 || r.错误 || '',
       r.得分率 != null ? (Number(r.得分率)*100).toFixed(0) : '',
       r.总体意见 || '',
-      items
+      items,
+      formatTrace(r['评判链路'])
     ]);
   });
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   // 设置列宽
-  ws['!cols'] = [{wch:30},{wch:40},{wch:10},{wch:10},{wch:10},{wch:30},{wch:80}];
+  ws['!cols'] = [{wch:30},{wch:40},{wch:10},{wch:10},{wch:10},{wch:30},{wch:80},{wch:80}];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, '机评结果');
   XLSX.writeFile(wb, '批量机评结果_' + new Date().toISOString().slice(0,10) + '.xlsx');
