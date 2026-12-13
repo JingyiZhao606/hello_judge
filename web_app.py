@@ -6,11 +6,20 @@
 import os
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import grader_agent as g
 
 app = FastAPI(title="机评 Agent")
+
+# 允许跨域：你的题库站点（traesite.cn）可以调用本机评 API
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],        # 生产环境建议换成具体域名，如 https://xxx.traesite.cn
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 class GradeRequest(BaseModel):
