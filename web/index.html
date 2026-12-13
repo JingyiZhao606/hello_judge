@@ -249,7 +249,7 @@ function exportBatch(){
       br.answer,
       r.总体判定 === 'pass' ? '通过' : (r.总体判定 === 'fail' ? '不通过' : '出错'),
       r.总分 || r.错误 || '',
-      r.得分率 != null ? (Number(r.得分率)*100).toFixed(0) : '',
+      r.得分率 != null ? r.得分率 : '',
       r.总体意见 || '',
       items,
       formatTrace(r['评判链路'])
