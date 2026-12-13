@@ -4,16 +4,19 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>机评 Agent</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f5f6fa; color: #2d3436; padding: 24px; }
   h1 { font-size: 22px; margin-bottom: 4px; }
   .sub { color: #888; font-size: 13px; margin-bottom: 20px; }
   .card { background: #fff; border-radius: 10px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,.06); margin-bottom: 16px; }
+  .card h2 { font-size: 16px; margin-bottom: 12px; color: #6c5ce7; }
   label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 6px; }
   textarea { width: 100%; min-height: 90px; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 14px; resize: vertical; }
   button { margin-top: 16px; background: #6c5ce7; color: #fff; border: none; padding: 10px 24px; border-radius: 6px; font-size: 15px; cursor: pointer; }
   button:disabled { background: #b2bec3; cursor: not-allowed; }
+  .btn2 { margin-top: 0; padding: 8px 16px; font-size: 13px; }
   .result { display: none; }
   .verdict { display: inline-block; padding: 6px 16px; border-radius: 20px; font-weight: 600; color: #fff; }
   .pass { background: #00b894; } .fail { background: #d63031; }
@@ -26,25 +29,33 @@
   .v2 { color: #fdcb6e; } .v3 { color: #00b894; font-weight: 600; }
   .known { color: #b2bec3; }
   .loading { color: #6c5ce7; font-size: 14px; }
+  .tip { background: #fff8e1; border-left: 4px solid #fdcb6e; padding: 10px 14px; font-size: 13px; line-height: 1.7; margin: 10px 0; border-radius: 4px; }
+  .tip code { background: #fff; padding: 1px 6px; border-radius: 3px; font-size: 12px; }
+  .progress { font-size: 14px; color: #6c5ce7; margin-top: 10px; }
+  .filelabel { display: inline-block; background: #f1f2f6; padding: 8px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; margin-right: 10px; }
+  .filelabel:hover { background: #dfe6e9; }
+  input[type=file] { display: none; }
 </style>
 </head>
 <body>
   <h1>机评 Agent</h1>
-  <div class="sub">基于 DeepSeek + rub 标签体系 · 逐条质量打分</div>
+  <div class="sub">基于 DeepSeek + 26 项 rub 标签体系 · 逐条质量打分</div>
 
+  <!-- ========== 单题评判 ========== -->
   <div class="card">
     <label>题目 / 用户原始需求</label>
     <textarea id="question" placeholder="例如：帮我查一下 2026-12-20 北京到上海的高铁余票情况"></textarea>
     <label>待评答案</label>
     <textarea id="answer" placeholder="例如：2026年12月20日北京到上海的高铁很方便，G101次列车每天都有，二等座余票很充足的，你直接去车站买就行"></textarea>
     <button id="btn" onclick="grade()">开始评判</button>
-    <span id="loading" class="loading" style="display:none">🧠 DeepSeek 评判中，约 10~30 秒…</span>
+    <span id="loading" class="loading" style="display:none">🧠 DeepSeek 评判中，约 10~40 秒…</span>
   </div>
 
   <div class="card result" id="result">
     <span class="verdict" id="verdict"></span>
     <span class="total" id="total"></span>
-    <button id="exportBtn" style="background:#00b894;margin-left:16px" onclick="exportCSV()">导出 Excel</button>
+    <button class="btn2" style="background:#00b894;margin-left:16px" onclick="copyResult()">📋 复制结果</button>
+    <button class="btn2" style="background:#0984e3" onclick="exportCSV()">导出 Excel</button>
     <div class="opinion" id="opinion"></div>
     <table>
       <thead><tr><th>评分项</th><th>分值</th><th>备注</th></tr></thead>
@@ -52,7 +63,30 @@
     </table>
   </div>
 
+  <!-- ========== 批量处理 ========== -->
+  <div class="card">
+    <h2>📦 批量处理（导入 Excel → 逐题机评 → 导出 Excel）</h2>
+    <div class="tip">
+      <b>Excel 格式要求</b>（第一行是表头，从第二行开始是数据）：<br>
+      <code>A 列 = 题目 / 用户原始需求</code>　<code>B 列 = 待评答案</code><br>
+      示例：<code>A: "帮我查北京到上海的高铁"　B: "G101次列车每天都有..."</code><br>
+      ⚠️ 每题约 10~40 秒，请耐心等待；中途可随时关闭页面。
+    </div>
+    <label>1. 选择要评判的 Excel 文件（.xlsx / .csv）</label>
+    <label class="filelabel" for="excelFile">📂 选择文件</label>
+    <span id="fileName" style="font-size:13px;color:#888">未选择</span>
+    <input type="file" id="excelFile" accept=".xlsx,.csv">
+
+    <label style="margin-top:16px">2. 开始批量评判</label>
+    <button id="batchBtn" class="btn2" style="background:#e17055" onclick="startBatch()">🚀 开始批量评判</button>
+    <div id="batchProgress" class="progress" style="display:none"></div>
+
+    <label style="margin-top:16px">3. 全部完成后导出结果</label>
+    <button id="exportBatchBtn" class="btn2" style="background:#00b894" onclick="exportBatch()" disabled>⬇️ 导出结果 Excel</button>
+  </div>
+
 <script>
+/* ==================== 单题评判 ==================== */
 async function grade() {
   const q = document.getElementById('question').value.trim();
   const a = document.getElementById('answer').value.trim();
@@ -74,7 +108,7 @@ async function grade() {
   render(data);
 }
 
-let currentData = null;  // 保存最近一次评判结果，供导出用
+let currentData = null;
 
 function render(d) {
   currentData = d;
@@ -95,10 +129,28 @@ function render(d) {
   });
 }
 
+/* 复制结果：密密麻麻一团纯文本 */
+function copyResult() {
+  if (!currentData) { alert('还没有评判结果'); return; }
+  const d = currentData;
+  let txt = `【机评结果】\n总体判定：${d.总体判定 === 'pass' ? '通过' : '不通过'}　|　总分：${d.总分}　|　得分率：${d.得分率 ?? ''}%\n`;
+  txt += `总体意见：${d.总体意见 || ''}\n`;
+  txt += `评分明细：\n`;
+  (d.评分项 || []).forEach(it => {
+    txt += `[${it.名称}：${it.分值}] ${it.备注 || ''}\n`;
+  });
+  navigator.clipboard.writeText(txt).then(() => alert('已复制到剪贴板')).catch(() => {
+    // 兜底：用 textarea
+    const ta = document.createElement('textarea');
+    ta.value = txt; document.body.appendChild(ta); ta.select();
+    document.execCommand('copy'); document.body.removeChild(ta);
+    alert('已复制到剪贴板');
+  });
+}
+
 function exportCSV() {
   if (!currentData) { alert('还没有评判结果可导出'); return; }
   const d = currentData;
-  // BOM 让 Excel 正确识别中文编码
   let csv = '﻿评分项,分值,备注\n';
   (d.评分项 || []).forEach(it => {
     const row = [it.名称, it.分值, (it.备注 || '').replace(/,/g, '，')];
@@ -114,6 +166,82 @@ function exportCSV() {
   a.href = URL.createObjectURL(blob);
   a.download = '机评结果_' + new Date().toISOString().slice(0, 10) + '.csv';
   a.click();
+}
+
+/* ==================== 批量处理 ==================== */
+let batchData = [];      // 解析出的题目列表
+let batchResults = [];   // 每题的评判结果
+
+document.getElementById('excelFile').addEventListener('change', function(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  document.getElementById('fileName').textContent = file.name;
+  const reader = new FileReader();
+  reader.onload = function(ev){
+    try {
+      const wb = XLSX.read(ev.target.result, {type:'array'});
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, {header:1});
+      // 第1行表头，从第2行开始数据；A=题目 B=答案
+      batchData = rows.slice(1)
+        .filter(r => r && (r[0] || '').toString().trim() && (r[1] || '').toString().trim())
+        .map(r => ({question: r[0].toString().trim(), answer: r[1].toString().trim()}));
+      alert('解析成功：共 ' + batchData.length + ' 道题');
+    } catch(err){ alert('Excel 解析失败：' + err.message); batchData = []; }
+  };
+  reader.readAsArrayBuffer(file);
+});
+
+async function startBatch(){
+  if(!batchData.length){ alert('请先选择并解析 Excel 文件'); return; }
+  batchResults = [];
+  document.getElementById('batchBtn').disabled = true;
+  document.getElementById('exportBatchBtn').disabled = true;
+  const prog = document.getElementById('batchProgress');
+  prog.style.display = 'block';
+
+  for(let i = 0; i < batchData.length; i++){
+    prog.textContent = `⏳ 正在评判第 ${i+1} / ${batchData.length} 题…`;
+    try {
+      const resp = await fetch('/grade', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({question: batchData[i].question, answer: batchData[i].answer})
+      });
+      const data = await resp.json();
+      batchResults.push({...batchData[i], result: data.错误 ? {错误: data.错误} : data});
+    } catch(e){
+      batchResults.push({...batchData[i], result: {错误: e.message}});
+    }
+  }
+  prog.textContent = `✅ 全部完成！共评判 ${batchResults.length} 题，可导出结果。`;
+  document.getElementById('batchBtn').disabled = false;
+  document.getElementById('exportBatchBtn').disabled = false;
+}
+
+function exportBatch(){
+  if(!batchResults.length){ alert('还没有结果可导出'); return; }
+  // 按题目行 + 结果行组织，用 SheetJS 生成 xlsx
+  const aoa = [['题目', '待评答案', '总体判定', '总分', '得分率(%)', '总体意见', '评分明细']];
+  batchResults.forEach(br => {
+    const r = br.result || {};
+    const items = (r.评分项 || []).map(it => `${it.名称}:${it.分值}(${it.备注||''})`).join('; ');
+    aoa.push([
+      br.question,
+      br.answer,
+      r.总体判定 === 'pass' ? '通过' : (r.总体判定 === 'fail' ? '不通过' : '出错'),
+      r.总分 || r.错误 || '',
+      r.得分率 != null ? (Number(r.得分率)*100).toFixed(0) : '',
+      r.总体意见 || '',
+      items
+    ]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  // 设置列宽
+  ws['!cols'] = [{wch:30},{wch:40},{wch:10},{wch:10},{wch:10},{wch:30},{wch:80}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, '机评结果');
+  XLSX.writeFile(wb, '批量机评结果_' + new Date().toISOString().slice(0,10) + '.xlsx');
 }
 </script>
 </body>
